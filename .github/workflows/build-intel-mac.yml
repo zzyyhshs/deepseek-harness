@@ -176,6 +176,9 @@ jobs:
             'Unsigned and not notarized. Built from upstream source; not an official DeepSeek release.' \
             'SHA256SUMS.txt contains checksums. source.json identifies the exact source commit.' \
             'The automatic Source code archives contain this automation repository. Application source is linked above.' '' \
+            '### 推荐 / Recommended' '' \
+            '推荐安装 [DSH Intel Mac updater](https://github.com/zzyyhshs/dsh-intel-updater) 插件：它会自动检查本仓库的 Intel Mac Release，在后台下载、校验并准备好新版本，点击侧栏的“更新”按钮即可替换并重启 DSH；可选开启“使用 Alpha 版本”和默认关闭的“自动更新插件”。在 DSH 的 Plugins → 添加插件中输入 `https://github.com/zzyyhshs/dsh-intel-updater` 即可安装。' '' \
+            'Recommended: install the [DSH Intel Mac updater](https://github.com/zzyyhshs/dsh-intel-updater) plugin. It checks this repository’s Intel Mac releases automatically, downloads and verifies new builds in the background, and prepares them for the sidebar Update button. “Use alpha versions” and a default-off “Auto-update plugin” switch are available in the plugin settings. Add `https://github.com/zzyyhshs/dsh-intel-updater` in DSH under Plugins → Add plugin to install it.' '' \
             '### 支持这个项目 / Support this project' '' \
             "如果这个 Intel Mac 版本对你有帮助，欢迎给[这个仓库]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY)点个 ⭐ Star！谢谢支持。" '' \
             "If this Intel Mac build is useful to you, please give [this repository]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY) a ⭐ Star! Thanks for your support." > ../release-notes.md
