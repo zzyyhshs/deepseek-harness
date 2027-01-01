@@ -186,6 +186,11 @@ jobs:
       DSH_DESKTOP_TARGET_PLATFORM: darwin
       DSH_DESKTOP_TARGET_ARCH: x64
       DSH_TELEMETRY_DISABLED: '1'
+      # Share one cached directory for workspace pnpm packages, runtime downloads,
+      # and electron-builder tools (Electron, dmgbuild, icon bundles).
+      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
+      PNPM_CONFIG_STORE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache/workspace-pnpm-store
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/dsh-desktop-package-cache/electron-builder
     steps:
       - name: Checkout exact upstream source
         uses: actions/checkout@v7.0.1
@@ -197,6 +202,19 @@ jobs:
         with:
           node-version: '24'
       - uses: pnpm/action-setup@v5.0.0
+      - name: Create package cache directories
+        run: |
+          mkdir -p \
+            "$DSH_DESKTOP_PACKAGE_CACHE_DIR" \
+            "$PNPM_CONFIG_STORE_DIR" \
+            "$ELECTRON_BUILDER_CACHE"
+      - name: Restore pnpm and desktop packaging caches
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/dsh-desktop-package-cache
+          key: dsh-desktop-package-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            dsh-desktop-package-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Intel architecture
         run: node -e "if (process.platform !== 'darwin' || process.arch !== 'x64') process.exit(1)"
       - name: Install locked dependencies with retries
