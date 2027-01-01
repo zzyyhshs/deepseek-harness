@@ -1,0 +1,94 @@
+name: Sync upstream tags
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/sync-upstream-tags.yml'
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sync-upstream-tags
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UPSTREAM_REPO: deepseek-ai/deepseek-harness
+      # Classic PAT with repo + workflow scopes, or fine-grained PAT with
+      # Contents: read/write and Workflows: read/write on this repository.
+      # GITHUB_TOKEN cannot push tags whose upstream commits change
+      # .github/workflows files (GitHub requires the workflows permission).
+      SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+    steps:
+      - name: Sync missing dsh-v* tags from upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sync-upstream-tags"
+          rm -rf "$work"
+          git init -q "$work"
+          cd "$work"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
+          git ls-remote --tags --refs upstream 'refs/tags/dsh-v*' | awk '{print $1"\t"$2}' | sort -k2 > "$RUNNER_TEMP/upstream-tags.tsv"
+          git ls-remote --tags --refs origin 'refs/tags/dsh-v*' | awk '{print $1"\t"$2}' | sort -k2 > "$RUNNER_TEMP/local-tags.tsv"
+
+          python3 - <<'PY' > "$RUNNER_TEMP/new-tags.txt"
+          import os
+
+          def load(path):
+              result = {}
+              with open(path, encoding="utf-8") as handle:
+                  for line in handle:
+                      line = line.rstrip("\n")
+                      if not line:
+                          continue
+                      sha, ref = line.split("\t", 1)
+                      result[ref.removeprefix("refs/tags/")] = sha
+              return result
+
+          tmp = os.environ["RUNNER_TEMP"]
+          upstream = load(os.path.join(tmp, "upstream-tags.tsv"))
+          local = load(os.path.join(tmp, "local-tags.tsv"))
+          new_tags = sorted(tag for tag in upstream if tag not in local)
+          print(" ".join(new_tags))
+          PY
+
+          NEW_TAGS="$(cat "$RUNNER_TEMP/new-tags.txt")"
+          if [ -z "$NEW_TAGS" ]; then
+            echo "Already in sync. No new upstream dsh-v* tags."
+            exit 0
+          fi
+          echo "New upstream tags: $NEW_TAGS"
+          if [ -z "${SYNC_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret UPSTREAM_SYNC_TOKEN. Add a PAT with Contents: read/write and Workflows: read/write (fine-grained) or repo+workflow (classic)."
+            exit 1
+          fi
+
+          # Fetch only the missing tags (shallow) and push them to the fork.
+          for tag in $NEW_TAGS; do
+            git fetch --no-tags --depth=1 upstream "refs/tags/${tag}:refs/tags/${tag}"
+          done
+          # Use the PAT via an ephemeral credential helper; never put it in a URL.
+          git config --local credential.helper '!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=${SYNC_TOKEN}"; fi; }; f'
+          for tag in $NEW_TAGS; do
+            git push origin "refs/tags/${tag}:refs/tags/${tag}"
+          done
+          echo "Synced upstream tags to ${GITHUB_REPOSITORY}: $NEW_TAGS"
+          {
+            echo "### Synced upstream tags"
+            echo
+            for tag in $NEW_TAGS; do
+              echo "- ${tag}"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
