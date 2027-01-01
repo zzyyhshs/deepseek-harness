@@ -186,11 +186,6 @@ jobs:
       DSH_DESKTOP_TARGET_PLATFORM: darwin
       DSH_DESKTOP_TARGET_ARCH: x64
       DSH_TELEMETRY_DISABLED: '1'
-      # Share one cached directory for workspace pnpm packages, runtime downloads,
-      # and electron-builder tools (Electron, dmgbuild, icon bundles).
-      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
-      PNPM_CONFIG_STORE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache/workspace-pnpm-store
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/dsh-desktop-package-cache/electron-builder
     steps:
       - name: Checkout exact upstream source
         uses: actions/checkout@v7.0.1
@@ -204,10 +199,11 @@ jobs:
       - uses: pnpm/action-setup@v5.0.0
       - name: Create package cache directories
         run: |
+          # Share one cached directory for workspace pnpm packages, runtime downloads,
+          # and electron-builder tools (Electron, dmgbuild, icon bundles).
           mkdir -p \
-            "$DSH_DESKTOP_PACKAGE_CACHE_DIR" \
-            "$PNPM_CONFIG_STORE_DIR" \
-            "$ELECTRON_BUILDER_CACHE"
+            "$RUNNER_TEMP/dsh-desktop-package-cache/workspace-pnpm-store" \
+            "$RUNNER_TEMP/dsh-desktop-package-cache/electron-builder"
       - name: Restore pnpm and desktop packaging caches
         uses: actions/cache@v6.1.0
         with:
@@ -218,6 +214,8 @@ jobs:
       - name: Check Intel architecture
         run: node -e "if (process.platform !== 'darwin' || process.arch !== 'x64') process.exit(1)"
       - name: Install locked dependencies with retries
+        env:
+          PNPM_CONFIG_STORE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache/workspace-pnpm-store
         run: |
           for attempt in 1 2 3; do
             if pnpm install --frozen-lockfile; then break; fi
@@ -225,6 +223,10 @@ jobs:
             sleep 20
           done
       - name: Package unsigned Intel Mac installers with retry
+        env:
+          DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
+          PNPM_CONFIG_STORE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache/workspace-pnpm-store
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/dsh-desktop-package-cache/electron-builder
         run: |
           for attempt in 1 2; do
             if pnpm run package:desktop:mac:x64:unsigned; then break; fi
