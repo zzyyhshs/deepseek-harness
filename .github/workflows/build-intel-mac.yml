@@ -323,8 +323,11 @@ jobs:
             done
           }
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # GITHUB_TOKEN cannot create a release targeted at an older commit once
+            # newer commits have changed workflow files (GitHub requires the
+            # workflows scope for that). Target the current master tip instead.
             retry gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --title "$title" --notes-file ../release-notes.md --draft
+              --target master --title "$title" --notes-file ../release-notes.md --draft
           fi
           retry gh release upload "$RELEASE_TAG" *.dmg *.zip SHA256SUMS.txt source.json \
             --repo "$GITHUB_REPOSITORY" --clobber
