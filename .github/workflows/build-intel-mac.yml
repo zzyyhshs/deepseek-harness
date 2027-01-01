@@ -149,6 +149,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      COMPAT_DISPATCH_TOKEN: ${{ secrets.COMPAT_DISPATCH_TOKEN }}
       RELEASE_TAG: ${{ needs.check.outputs.tag }}
       SOURCE_SHA: ${{ needs.check.outputs.sha }}
     steps:
@@ -198,6 +199,11 @@ jobs:
           retry gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --title "$title" --notes-file ../release-notes.md --prerelease=false --draft=false --latest
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${COMPAT_DISPATCH_TOKEN:-}" ]; then
+            jq -n --arg v "$version" --arg c "$SOURCE_SHA" --arg r "$GITHUB_REPOSITORY" \
+              '{event_type: "dsh-release", client_payload: {dsh_version: $v, dsh_commit: $c, repository: $r}}' \
+              | GH_TOKEN="$COMPAT_DISPATCH_TOKEN" gh api repos/zzyyhshs/dsh-intel-updater/dispatches --input - || true
+          fi
 
   keepalive:
     if: github.event_name == 'schedule'
