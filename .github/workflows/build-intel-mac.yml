@@ -333,8 +333,8 @@ jobs:
           helper_app="$helper_root/$bundle/DSH Computer Use.app"
           test -x "$helper_app/Contents/MacOS/dsh-cua-native"
           test -x "$helper_app/Contents/Helpers/dsh-app-cast-helper"
-          lipo -verify_arch x86_64 "$helper_app/Contents/MacOS/dsh-cua-native"
-          lipo -verify_arch x86_64 "$helper_app/Contents/Helpers/dsh-app-cast-helper"
+          lipo "$helper_app/Contents/MacOS/dsh-cua-native" -verify_arch x86_64
+          lipo "$helper_app/Contents/Helpers/dsh-app-cast-helper" -verify_arch x86_64
           codesign --verify --deep --strict "$helper_app"
           if codesign -dv --verbose=4 "$helper_app" 2>&1 | grep -q 'Authority=Developer ID Application'; then
             spctl --assess --type execute --verbose=4 "$helper_app"
