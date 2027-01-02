@@ -11,6 +11,11 @@ on:
         required: false
         default: master
         type: string
+      force_build:
+        description: 'Rebuild even when this source commit already has a complete Release'
+        required: false
+        default: false
+        type: boolean
   schedule:
     - cron: '17 */6 * * *'
 permissions:
@@ -28,6 +33,7 @@ jobs:
       needed: ${{ steps.source.outputs.needed }}
     env:
       SOURCE_REF: ${{ inputs.source_ref || 'master' }}
+      FORCE_BUILD: ${{ inputs.force_build || false }}
     steps:
       - name: Skip upstream commits already published successfully
         id: source
@@ -56,10 +62,13 @@ jobs:
           complete = bool(release and not release['draft'] and
                           any(n.endswith('.dmg') for n in assets) and
                           {'SHA256SUMS.txt', 'source.json'} <= assets)
+          force = str(os.environ.get('FORCE_BUILD', '')).lower() == 'true'
+          needed = force or not complete
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f'sha={sha}\ntag={tag}\nneeded={str(not complete).lower()}\n')
+              f.write(f'sha={sha}\ntag={tag}\nneeded={str(needed).lower()}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-              f.write(f'Upstream ref: {ref}\nUpstream commit: {sha}\n\n' + ('Already published; skipped.' if complete else 'New or incomplete release; building.'))
+              f.write(f'Upstream ref: {ref}\nUpstream commit: {sha}\n\n' + (
+                  'Forced rebuild.' if force else 'Already published; skipped.' if complete else 'New or incomplete release; building.'))
           PY
 
   sync:
