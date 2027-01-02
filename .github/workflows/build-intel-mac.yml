@@ -328,7 +328,8 @@ jobs:
           fi
           helper_root="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-x64"
           test -f "$helper_root/current.json"
-          bundle="$(node -p "require(process.argv[1]).bundle" "$helper_root/current.json")"
+          bundle="$(node -e "const fs=require('node:fs'); console.log(JSON.parse(fs.readFileSync(process.argv[1],'utf8')).bundle)" "$helper_root/current.json")"
+          test -n "$bundle"
           helper_app="$helper_root/$bundle/DSH Computer Use.app"
           test -x "$helper_app/Contents/MacOS/dsh-cua-native"
           test -x "$helper_app/Contents/Helpers/dsh-app-cast-helper"
