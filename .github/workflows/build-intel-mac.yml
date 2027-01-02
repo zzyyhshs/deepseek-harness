@@ -222,6 +222,77 @@ jobs:
             [[ "$attempt" -lt 3 ]] || exit 1
             sleep 20
           done
+      - name: Stage Computer Use helper before packaging
+        run: |
+          set -euo pipefail
+          # The upstream unsigned preset skips CUA helper preparation. Reuse the
+          # official @deepseek-ai/dsh-cua-macos npm helper when its source digest
+          # matches this exact checkout; otherwise build a local ad-hoc helper so
+          # Computer Use is still included in the unsigned Intel build.
+          if ! node -e "process.exit(require('./packages/bundle/web-app/package.json').optionalDependencies?.['@deepseek-ai/dsh-cua-macos'] ? 0 : 1)"; then
+            echo 'This source does not ship Computer Use in Desktop; no helper is staged.'
+            exit 0
+          fi
+          version="$(node -p "require('./package.json').version")"
+          helper_pkg="packages/computer-use/cua-macos"
+          helper_dir="$RUNNER_TEMP/cua-helper-official"
+          official_check="$PWD/.cua-helper-official-check.ts"
+          local_stage="$PWD/.cua-helper-local-stage.ts"
+          cleanup() { rm -f "$official_check" "$local_stage"; }
+          trap cleanup EXIT
+          rm -rf "$helper_dir" "$helper_pkg/native/bin" "$helper_pkg/cua-helper.json"
+          mkdir -p "$helper_dir/extracted"
+          url="https://registry.npmjs.org/@deepseek-ai/dsh-cua-macos/-/dsh-cua-macos-${version}.tgz"
+          echo "Fetching official CUA helper package for ${version}: ${url}"
+          if curl -fsSL "$url" -o "$helper_dir/cua-macos.tgz" && tar -xzf "$helper_dir/cua-macos.tgz" -C "$helper_dir/extracted"; then
+            cat > "$official_check" <<'TS'
+          import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+          import { resolve } from 'node:path'
+          import { verifyCuaHelperPayload } from './scripts/cua-helper/payload.ts'
+          import { cuaHelperSourceDigest } from './scripts/cua-helper/build-inputs.ts'
+          const [from, dest] = process.argv.slice(2)
+          const root = resolve(from)
+          const expected = { architectures: ['arm64', 'x64'] as const, sourceDigest: cuaHelperSourceDigest(process.cwd()) }
+          const manifest = verifyCuaHelperPayload(root, expected)
+          const target = resolve(dest, 'native', 'bin', 'darwin-x64')
+          mkdirSync(target, { recursive: true })
+          cpSync(resolve(root, 'native', 'bin', 'darwin-x64'), target, { recursive: true })
+          const selected = { ...manifest, applications: manifest.applications.filter(entry => entry.architecture === 'x64') }
+          writeFileSync(resolve(dest, 'cua-helper.json'), `${JSON.stringify(selected, null, 2)}\n`)
+          console.log('official helper manifest:', manifest.version)
+          TS
+            if pnpm exec tsx "$official_check" "$helper_dir/extracted/package" "$helper_pkg"; then
+              echo 'Staged the official signed and notarized Computer Use helper.'
+              exit 0
+            fi
+            echo 'Official CUA helper did not match this source; building a local helper.'
+            rm -rf "$helper_pkg/native/bin" "$helper_pkg/cua-helper.json"
+          else
+            echo 'Official CUA helper package is unavailable; building a local helper.'
+          fi
+          # Local fallback: package.ts requires Apple signing and notarization
+          # credentials. Invoke the upstream helper builder directly with
+          # ad-hoc signing so the unsigned fork build still bundles CUA.
+          arch=x64
+          output="$helper_dir/local/darwin-$arch"
+          scratch="$helper_dir/local/scratch-$arch"
+          rm -rf "$helper_dir/local"
+          mkdir -p "$output"
+          xcrun python3 "$helper_pkg/native/build_app.py" --arch x86_64 --variant release --identity - --scratch-path "$scratch" --output-directory "$output"
+          cat > "$local_stage" <<'TS'
+          import { cpSync, mkdirSync, readFileSync } from 'node:fs'
+          import { resolve } from 'node:path'
+          const [from, dest] = process.argv.slice(2)
+          const root = resolve(from)
+          const bundle = JSON.parse(readFileSync(resolve(root, 'current.json'), 'utf8')).bundle
+          if (!/^[a-f0-9]{64}$/.test(bundle)) throw new Error('invalid helper bundle digest')
+          const target = resolve(dest, 'native', 'bin', 'darwin-x64')
+          mkdirSync(target, { recursive: true })
+          cpSync(resolve(root, 'current.json'), resolve(target, 'current.json'))
+          cpSync(resolve(root, bundle), resolve(target, bundle), { recursive: true })
+          TS
+          pnpm exec tsx "$local_stage" "$output" "$helper_pkg"
+          echo 'Staged a locally built ad-hoc Computer Use helper.'
       - name: Package unsigned Intel Mac installers with retry
         env:
           DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-desktop-package-cache
@@ -233,6 +304,35 @@ jobs:
             [[ "$attempt" -lt 2 ]] || exit 1
             sleep 20
           done
+      - name: Verify packaged Computer Use helper
+        run: |
+          set -euo pipefail
+          artifacts=apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts
+          app="$(find "$artifacts" -path '*/DeepSeek Harness.app' -type d -print -quit)"
+          if [[ -z "$app" ]]; then
+            echo '::error::Packaged DeepSeek Harness.app not found.'
+            exit 1
+          fi
+          if ! node -e "process.exit(require('./packages/bundle/web-app/package.json').optionalDependencies?.['@deepseek-ai/dsh-cua-macos'] ? 0 : 1)"; then
+            echo 'This source does not ship Computer Use in Desktop; skipping helper verification.'
+            exit 0
+          fi
+          helper_root="$app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-x64"
+          test -f "$helper_root/current.json"
+          bundle="$(node -p "require(process.argv[1]).bundle" "$helper_root/current.json")"
+          helper_app="$helper_root/$bundle/DSH Computer Use.app"
+          test -x "$helper_app/Contents/MacOS/dsh-cua-native"
+          test -x "$helper_app/Contents/Helpers/dsh-app-cast-helper"
+          lipo -verify_arch x86_64 "$helper_app/Contents/MacOS/dsh-cua-native"
+          lipo -verify_arch x86_64 "$helper_app/Contents/Helpers/dsh-app-cast-helper"
+          codesign --verify --deep --strict "$helper_app"
+          if codesign -dv --verbose=4 "$helper_app" 2>&1 | grep -q 'Authority=Developer ID Application'; then
+            spctl --assess --type execute --verbose=4 "$helper_app"
+            xcrun stapler validate "$helper_app"
+            echo 'Verified packaged notarized Computer Use helper.'
+          else
+            echo 'Verified packaged ad-hoc Computer Use helper (unsigned distribution).'
+          fi
       - name: Collect installers, source identity and checksums
         env:
           SOURCE_SHA: ${{ needs.check.outputs.sha }}
